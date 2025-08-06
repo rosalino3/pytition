@@ -5,3 +5,25 @@
 .petition-list {
   padding: 4em 0;
 }
+
+section.jumbotron {
+    background: linear-gradient(rgba(0, 0, 0, 0.6), rgba(0, 0, 0, 0.6)),
+                /* url("/static/img/logo.png") no-repeat center center; */
+    background-size: cover;
+    color: white;
+    padding: 100px 0;
+    margin-bottom: 0;
+}
+
+section.jumbotron h1,
+section.jumbotron p {
+    color: #fff;
+    text-shadow: 1px 1px 3px rgba(0, 0, 0, 0.8);
+}
+
+/* Supaya teks dalam container bisa tetap terbaca */
+section.jumbotron .container {
+    background: rgba(0, 0, 0, 0.4);
+    padding: 30px;
+    border-radius: 10px;
+}

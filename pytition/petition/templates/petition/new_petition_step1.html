@@ -6,7 +6,7 @@
 
 {% block wizard_content %}
   <div id="step-1" class="d-flex align-items-center justify-content-auto px-3 pt-3">
-    <form method="POST" class="flex-fill">{% csrf_token %}
+    <form method="POST" enctype="multipart/form-data" enctype="multipart/form-data"class="flex-fill">{% csrf_token %}
       {{ wizard.management_form }}
       <div class="form-group">
       {% with form.title as field %}
@@ -32,6 +32,72 @@
         {% endif %}
       {% endwith %}
       </div>
+      <!-- Field: Descrição da petição -->
+<div class="form-group">
+  {% with form.descricao as field %}
+    {% trans "Descrição da petição" %}
+    {% if form.is_bound %}
+      {% if field.errors %}
+        {% render_field field|bootstrap class="is-invalid" %}
+        {% for error in field.errors %}
+          <div class="invalid-feedback">{{ error }}</div>
+        {% endfor %}
+      {% else %}
+        {% render_field field|bootstrap class="is-valid" %}
+      {% endif %}
+    {% else %}
+      {% render_field field|bootstrap %}
+    {% endif %}
+    {% if field.help_text %}
+      <small class="form-text text-muted">{{ field.help_text }}</small>
+    {% endif %}
+  {% endwith %}
+</div>
+
+<!-- Field: Upload PDF -->
+<div class="form-group">
+  {% with form.supporting_document as field %}
+    {% trans "Anexar documento de apoio (PDF)" %}
+    {% if form.is_bound %}
+      {% if field.errors %}
+        {% render_field field|bootstrap class="is-invalid" %}
+        {% for error in field.errors %}
+          <div class="invalid-feedback">{{ error }}</div>
+        {% endfor %}
+      {% else %}
+        {% render_field field|bootstrap class="is-valid" %}
+      {% endif %}
+    {% else %}
+      {% render_field field|bootstrap %}
+    {% endif %}
+    {% if field.help_text %}
+      <small class="form-text text-muted">{{ field.help_text }}</small>
+    {% endif %}
+  {% endwith %}
+</div>
+
+<!-- Field: Descrição do documento anexo -->
+<div class="form-group">
+  {% with form.supporting_document_description as field %}
+    {% trans "Descrição do documento anexo" %}
+    {% if form.is_bound %}
+      {% if field.errors %}
+        {% render_field field|bootstrap class="is-invalid" %}
+        {% for error in field.errors %}
+          <div class="invalid-feedback">{{ error }}</div>
+        {% endfor %}
+      {% else %}
+        {% render_field field|bootstrap class="is-valid" %}
+      {% endif %}
+    {% else %}
+      {% render_field field|bootstrap %}
+    {% endif %}
+    {% if field.help_text %}
+      <small class="form-text text-muted">{{ field.help_text }}</small>
+    {% endif %}
+  {% endwith %}
+</div>
+
       <button type="submit" class="btn btn-primary">{% trans "Next" %}</button>
     </form>
   </div>

@@ -19,5 +19,6 @@ RUN cd /venv && pdm sync
 RUN cd /venv && pdm add psycopg[binary]==3.1.8
 COPY . /code/
 COPY pytition/pytition/settings/config_example.py /config/docker_config.py
+COPY config /code/pytition
 RUN touch /config/__init__.py
 RUN pdm run /code/dev/generate_docker_config.sh

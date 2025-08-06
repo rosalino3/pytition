@@ -3,7 +3,12 @@ from django.forms import ModelForm
 from django.utils.translation import gettext_lazy
 from django.contrib import messages
 from django.core.exceptions import ValidationError
+from django.core.mail import send_mail
+from django.conf import settings
 from django import forms
+from django.utils.html import format_html
+import logging
+logger = logging.getLogger(__name__)
 
 from tinymce.widgets import TinyMCE
 
@@ -60,12 +65,23 @@ resend_confirmation_mail.short_description = gettext_lazy("Send the confirmation
 
 @admin.register(Signature)
 class SignatureAdmin(admin.ModelAdmin):
-    list_display = ('first_name', 'last_name', 'phone', 'email', 'confirmed', 'subscribed_to_mailinglist', 'petition', 'date')
-    list_filter = ('petition', 'confirmed')
-    actions = [confirm, resend_confirmation_mail]
-    search_fields = ('first_name', 'last_name', 'phone', 'email')
-    change_form_template = 'petition/signature_change_form.html'
+    # Untuk menampilkan link download / view file di list admin
+    def document_image_tag(self, obj):
+        if obj.document_image:
+            return format_html('<a href="{}" target="_blank">📄 Ver Documento</a>', obj.document_image.url)
+        return "-"
+    document_image_tag.short_description = "Documento"
 
+    # Konfigurasi tampilan di admin
+    list_display = (
+        'first_name', 'last_name', 'phone', 'email',
+        'document_type', 'numero_documento', 'document_image_tag',
+        'confirmed', 'subscribed_to_mailinglist', 'petition', 'date'
+    )
+    list_filter = ('petition', 'confirmed', 'document_type')
+    actions = [confirm, resend_confirmation_mail]
+    search_fields = ('first_name', 'last_name', 'phone', 'email', 'numero_documento')
+    change_form_template = 'petition/signature_change_form.html'
 
 #class SlugInlineAdmin(admin.TabularInline):
     #Petition.slugs.through
@@ -152,56 +168,157 @@ class PetitionAdminForm(ModelForm):
             'newsletter_subscribe_mail_smtp_tls': gettext_lazy('SMTP via TLS?'),
             'newsletter_subscribe_mail_smtp_starttls': gettext_lazy('SMTP via STARTTLS?'),
         }
+        
+def change_view(self, request, object_id, form_url='', extra_context=None):
+        petition = self.get_object(request, object_id)
+        if petition and not petition.is_viewed_by_admin:
+            petition.is_viewed_by_admin = True
+            petition.save(update_fields=['is_viewed_by_admin'])
+        return super().change_view(request, object_id, form_url, extra_context)       
+        # kode foun
+@admin.action(description="Aprovar petição")
+def aprovar_peticao(modeladmin, request, queryset):
+    for petition in queryset:
+        petition.is_approved = True
+        petition.is_rejected = False
+        petition.rejection_reason = ''
+        petition.save()
+        
+        user_email = None
+        if petition.user and petition.user.user:
+            user_email = petition.user.user.email
+
+        approval_reason = petition.approval_reason or "Sua petição foi aprovada e publicada com sucesso."
+        petition_url = request.build_absolute_uri(petition.get_absolute_url())
+
+        logger.info(f"Enviando email de aprovação para {user_email} para petição {petition.id}")
+        print(f"DEBUG: Enviando email de aprovação para {user_email} para petição {petition.id} com motivo: {approval_reason}")
+
+        if user_email:
+            send_mail(
+                subject="Sua petição foi aprovada",
+                message=(
+                    f"A petição '{petition.title}' foi aprovada.\n\n"
+                    f"Motivo da aprovação:\n{approval_reason}\n\n"
+                    f"Link da petição: {petition_url}"
+                ),
+                from_email=settings.DEFAULT_FROM_EMAIL,
+                recipient_list=[user_email],
+                fail_silently=False,
+            )
+            modeladmin.message_user(request, f"Email de aprovação enviado para {user_email}", level=messages.SUCCESS)
+        else:
+            modeladmin.message_user(request, "Email não enviado: falta email do usuário.", level=messages.WARNING)
+            logger.warning(f"Email de aprovação não enviado para petição {petition.id}. Email do usuário: {user_email}")
 
 
+@admin.action(description="Rejeitar petição")
+def rejeitar_peticao(modeladmin, request, queryset):
+    for petition in queryset:
+        petition.is_approved = False
+        petition.is_rejected = True
+        petition.save()
+
+        user_email = None
+        if petition.user and petition.user.user:
+            user_email = petition.user.user.email
+
+        logger.info(f"Enviando email para {user_email} para petição {petition.id} com motivo: {petition.rejection_reason}")
+        print(f"DEBUG: Enviando email para {user_email} para petição {petition.id} com motivo: {petition.rejection_reason}")
+
+        if user_email and petition.rejection_reason:
+            send_mail(
+                subject="Sua petição foi rejeitada",
+                message=f"A petição '{petition.title}' foi rejeitada.\nMotivo: {petition.rejection_reason}",
+                from_email=settings.DEFAULT_FROM_EMAIL,
+                recipient_list=[user_email],
+                fail_silently=False,
+            )
+            modeladmin.message_user(request, f"Email enviado para {user_email}", level=messages.INFO)
+        else:
+            modeladmin.message_user(request, "Email não enviado: falta email do usuário ou razão da rejeição.", level=messages.WARNING)
+            logger.warning(f"Email não enviado para petição {petition.id}. Email usuário: {user_email}, Motivo: {petition.rejection_reason}")
+            print(f"DEBUG: Email não enviado para petição {petition.id}. Email usuário: {user_email}, Motivo: {petition.rejection_reason}")
+            
 @admin.register(Petition)
 class PetitionAdmin(admin.ModelAdmin):
     change_form_template = 'petition/petition_change_form.html'
     form = PetitionAdminForm
     search_fields = ('title', )
-    list_display = ('title', 'non_confirmed_signature_number', 'confirmed_signature_number')
-    fieldsets = (
-        (gettext_lazy('To whom is this petition?'),
-         {
-             'fields': ('org', 'user')
-         }
-         ),
-        (gettext_lazy('Content of the petition'),
-         {
-          'fields': ('title', 'text', 'side_text', 'footer_text', 'footer_links', 'sign_form_footer', 'target',
-                     'paper_signatures_enabled', 'paper_signatures')
-         }
-        ),
-        (gettext_lazy('Background color'),
-         {
-             'fields': ('linear_gradient_direction', 'gradient_from', 'gradient_to', 'bgcolor')
-         }
-         ),
-        (gettext_lazy('Setup of the newsletter associated to the petition'),
-         {
-             'fields': ('has_newsletter', 'newsletter_text', 'newsletter_subscribe_method',
-                        'newsletter_subscribe_http_data', 'newsletter_subscribe_http_mailfield',
-                        'newsletter_subscribe_http_url', 'newsletter_subscribe_mail_subject',
-                        'newsletter_subscribe_mail_from', 'newsletter_subscribe_mail_to',
-                        'newsletter_subscribe_mail_smtp_host', 'newsletter_subscribe_mail_smtp_port',
-                        'newsletter_subscribe_mail_smtp_user', 'newsletter_subscribe_mail_smtp_password',
-                        'newsletter_subscribe_mail_smtp_tls', 'newsletter_subscribe_mail_smtp_starttls')
-         }
-         ),
-        (gettext_lazy('Confirmation email setup'),
-         {
-             'fields': ('confirmation_email_reply', )
-         }
-        ),
-        (gettext_lazy('Petition meta-data for social networks'),
-         {
-             'fields': ('twitter_description', 'twitter_image', 'org_twitter_handle')
-         }),
-        (gettext_lazy('Publish the petition'),
-         {
-             'fields': ('published', )
-         })
+    list_display = (
+        'title',
+        'non_confirmed_signature_number',
+        'confirmed_signature_number',
+        'is_approved',
+        'is_rejected',
+        'approval_reason',
+        'rejection_reason',
+        'viewed_status',
     )
+    actions = [aprovar_peticao, rejeitar_peticao]
+
+    readonly_fields = [
+        'supporting_doc_link',
+        'signature_doc_link',
+        'supporting_image_preview',
+        'signature_document_description',  # bisa dihapus dari sini jika admin boleh edit
+    ]
+
+    fieldsets = (
+        (gettext_lazy('To whom is this petition?'), {
+            'fields': ('org', 'user')
+        }),
+        (gettext_lazy('Content of the petition'), {
+            'fields': ('title', 'text', 'side_text', 'footer_text', 'footer_links', 'sign_form_footer', 'target',
+                       'paper_signatures_enabled', 'paper_signatures')
+        }),
+        (gettext_lazy('Background color'), {
+            'fields': ('linear_gradient_direction', 'gradient_from', 'gradient_to', 'bgcolor')
+        }),
+        (gettext_lazy('Setup of the newsletter associated to the petition'), {
+            'fields': ('has_newsletter', 'newsletter_text', 'newsletter_subscribe_method',
+                       'newsletter_subscribe_http_data', 'newsletter_subscribe_http_mailfield',
+                       'newsletter_subscribe_http_url', 'newsletter_subscribe_mail_subject',
+                       'newsletter_subscribe_mail_from', 'newsletter_subscribe_mail_to',
+                       'newsletter_subscribe_mail_smtp_host', 'newsletter_subscribe_mail_smtp_port',
+                       'newsletter_subscribe_mail_smtp_user', 'newsletter_subscribe_mail_smtp_password',
+                       'newsletter_subscribe_mail_smtp_tls', 'newsletter_subscribe_mail_smtp_starttls')
+        }),
+        (gettext_lazy('Confirmation email setup'), {
+            'fields': ('confirmation_email_reply', )
+        }),
+        (gettext_lazy('Petition meta-data for social networks'), {
+            'fields': ('twitter_description', 'twitter_image', 'org_twitter_handle')
+        }),
+        (gettext_lazy('Publish the petition'), {
+            'fields': ('published', )
+        }),
+        (gettext_lazy('Moderation'), {
+            'fields': ('is_approved', 'is_rejected', 'approval_reason', 'rejection_reason')
+        }),
+
+        (gettext_lazy('Documentos enviados pelo Peticionário'), {
+            'fields': (
+                'supporting_doc_link',
+                'supporting_image_preview',
+                'signature_doc_link',
+                'signature_document_description',
+            )
+        }),
+    )
+    def viewed_status(self, obj):
+        if obj.is_viewed_by_admin:
+            return format_html('<span style="color: green; font-weight: bold;">✅ Lido</span>')
+        else:
+            return format_html('<span style="color: red; font-weight: bold;">🔴 Nao lido</span>')
+    viewed_status.short_description = "Status Dilihat Admin"
+    
+    def change_view(self, request, object_id, form_url='', extra_context=None):
+        obj = self.get_object(request, object_id)
+        if obj and not obj.is_viewed_by_admin:
+            obj.is_viewed_by_admin = True
+            obj.save()
+        return super().change_view(request, object_id, form_url, extra_context)
 
     def non_confirmed_signature_number(self, petition):
         return petition.get_signature_number(confirmed=False)
@@ -211,6 +328,24 @@ class PetitionAdmin(admin.ModelAdmin):
         return petition.get_signature_number(confirmed=True)
     confirmed_signature_number.short_description = gettext_lazy('Confirmed signatures')
 
+    # Custom readonly field methods:
+    def supporting_doc_link(self, obj):
+        if obj.supporting_document:
+            return format_html('<a href="{}" target="_blank">📎 Ver documento de apoio</a>', obj.supporting_document.url)
+        return "—"
+    supporting_doc_link.short_description = "Documento de Apoio"
+
+    def signature_doc_link(self, obj):
+        if obj.signature_document:
+            return format_html('<a href="{}" target="_blank">📄 Ver documento de assinatura</a>', obj.signature_document.url)
+        return "—"
+    signature_doc_link.short_description = "Documento de Assinatura"
+
+    def supporting_image_preview(self, obj):
+        if obj.supporting_image:
+            return format_html('<img src="{}" style="max-width:300px; border:1px solid #ccc;" />', obj.supporting_image.url)
+        return "—"
+    supporting_image_preview.short_description = "Imagem de Apoio"
 
 class PetitionTemplateForm(ModelForm):
     def __init__(self, *args, **kwargs):

@@ -20,7 +20,7 @@ from django.utils.translation import gettext_lazy
 # Build paths inside the project like this: os.path.join(BASE_DIR, ...)
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-ALLOWED_HOSTS = ['0.0.0.0', '127.0.0.1', 'localhost', '[::1]']
+ALLOWED_HOSTS = ['0.0.0.0', '127.0.0.1', 'localhost', '[::1]', '10.10.1.122']
 
 # Application definition
 
@@ -138,7 +138,7 @@ AUTH_PASSWORD_VALIDATORS = [
 # Internationalization
 # https://docs.djangoproject.com/en/1.11/topics/i18n/
 
-LANGUAGE_CODE = 'en-us'
+LANGUAGE_CODE = 'pt'
 
 USE_I18N = True
 
@@ -150,9 +150,12 @@ LOCALE_PATHS = (os.path.join(BASE_DIR, "locale"), )
 
 # Static files (CSS, JavaScript, Images)
 # https://docs.djangoproject.com/en/1.11/howto/static-files/
-
+DEBUG = True
 STATIC_URL = '/static/'
-STATIC_ROOT = os.environ.get('STATIC_ROOT')
+STATIC_ROOT = os.environ.get('STATIC_ROOT', os.path.join(BASE_DIR, 'staticfiles'))
+STATICFILES_DIRS = [
+    os.path.join(BASE_DIR, 'static'),
+]
 LOGIN_URL = '/petition/login/'
 
 TINYMCE_DEFAULT_CONFIG = {
@@ -243,6 +246,7 @@ LANGUAGES = [
     ('fr', gettext_lazy('French')),
     ('it', gettext_lazy('Italian')),
     ('oc', gettext_lazy('Occitan')),
+    ('pt', gettext_lazy('Portuguese')),
 ]
 
 EXTRA_LANG_INFO = {
@@ -278,3 +282,10 @@ MAINTENANCE_MODE_STATE_FILE_PATH = os.path.join(BASE_DIR, 'maintenance_mode_stat
 # The +33 prefix for France is therefore optional, but it might be mandatory to add a prefix for 
 # other countries. This does not change anything for translations.
 PHONENUMBER_DEFAULT_REGION = "FR"
+
+# Email configuration for MailDev (Port 2525)
+EMAIL_BACKEND = 'django.core.mail.backends.smtp.EmailBackend'
+EMAIL_HOST = 'localhost'
+EMAIL_PORT = 2525
+EMAIL_USE_TLS = False
+DEFAULT_FROM_EMAIL = 'no-reply@pytition.test'

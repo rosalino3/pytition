@@ -216,7 +216,7 @@ dataLayer = [];
             </div>
             {% endfor %}
             <div class="fields" {% if petition_is_signed %}hidden{% endif %}>
-              <form method='POST' name='petition' class='form-group'
+              <form method='POST'enctype="multipart/form-data" name='petition' class='form-group'
               action='{% url "create_signature" petition.id %}'>
                 {% csrf_token %}
                 {% for hidden_field in form.hidden_fields %}

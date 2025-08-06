@@ -30,25 +30,31 @@
 
 {% block edit_content %}
 {% if not is_template %}
-<div data-petition-id="{{ petition.id }}" data-petition-unpublish="{% url 'petition_unpublish' petition.id %}" data-petition-publish="{% url 'petition_publish' petition.id %}"
-    class="petition-publish-switch mb-4 custom-control custom-switch
-                       {% if not petition.published %}
-                       text-muted
-                       {% else %}
-                       text-success
-                       {% endif %}" data-action="publish">
-    <input type="checkbox" class="custom-control-input"
-                           name="petition_published_{{ petition.id }}"
-                           id="petition_published_{{ petition.id }}"
-                           {% if petition.published %} checked {% endif %}>
-    <label class="custom-control-label" for="petition_published_{{ petition.id }}">
-        {% if not petition.published %}
-        {% trans "Not published" %}
-        {% else %}
-        {% trans "Published" %}
-        {% endif %}
-    </label>
-</div>
+  {% if request.user.is_superuser %}
+    <div data-petition-id="{{ petition.id }}" data-petition-unpublish="{% url 'petition_unpublish' petition.id %}" data-petition-publish="{% url 'petition_publish' petition.id %}"
+        class="petition-publish-switch mb-4 custom-control custom-switch
+                           {% if not petition.published %}
+                           text-muted
+                           {% else %}
+                           text-success
+                           {% endif %}" data-action="publish">
+        <input type="checkbox" class="custom-control-input"
+                               name="petition_published_{{ petition.id }}"
+                               id="petition_published_{{ petition.id }}"
+                               {% if petition.published %} checked {% endif %}>
+        <label class="custom-control-label" for="petition_published_{{ petition.id }}">
+            {% if not petition.published %}
+            {% trans "Not published" %}
+            {% else %}
+            {% trans "Published" %}
+            {% endif %}
+        </label>
+    </div>
+  {% else %}
+    <div class="alert alert-info">
+      {% trans "Apenas o administrador pode publicar ou cancelar a publicação desta petição." %}
+    </div>
+  {% endif %}
 {% endif %}
 <div class="list-group list-group-horizontal mb-5" id="list-tab" role="tablist">
     <a href="#content_form" class="list-group-item list-group-item-info list-group-item-action active"
@@ -67,10 +73,40 @@
 <div class="tab-content" id="nav-tabContent">
     <div class="tab-pane fade show active" id="content_form" role="tabpanel"
          aria-labelledby="list-content-form-list">
-        <form method="POST" id="form_content">{% csrf_token %}
-            {% include "petition/bs4_form.html" with form=content_form %}
-            <button name="content_form_submitted" class="btn btn-primary" value="yes" type="submit">{% trans "Save" %}</button>
-        </form>
+        <form method="POST" enctype="multipart/form-data" id="form_content">{% csrf_token %}
+  {% include "petition/bs4_form.html" with form=content_form %}
+
+  {# ====== TAMPILKAN FILE YANG SUDAH DIUPLOAD JIKA ADA ====== #}
+
+  {% if petition.supporting_document %}
+  <div class="alert alert-info">
+      <strong>📄 Documento de apoio atual:</strong><br>
+      <a href="{{ petition.supporting_document.url }}" target="_blank">
+          {{ petition.supporting_document|basename }}
+      </a>
+  </div>
+  {% endif %}
+
+  {% if petition.supporting_image %}
+  <div class="alert alert-info">
+      <strong>🖼️ Imagem de apoio atual:</strong><br>
+      <img src="{{ petition.supporting_image.url }}" alt="Imagem de apoio" style="max-width: 300px;">
+  </div>
+  {% endif %}
+
+  {% if petition.signature_document %}
+  <div class="alert alert-info">
+      <strong>✍️ Documento de assinatura atual:</strong><br>
+      <a href="{{ petition.signature_document.url }}" target="_blank">
+          {{ petition.signature_document|basename }}
+      </a>
+  </div>
+  {% endif %}
+
+  <button name="content_form_submitted" class="btn btn-primary" value="yes" type="submit">
+      {% trans "Save" %}
+  </button>
+</form>
     </div>
     <div class="tab-pane fade" id="social_network_form" role="tabpanel"
          aria-labelledby="list-social-network-form-list">

@@ -13,6 +13,7 @@ from .helpers import send_welcome_mail
 import html
 from tinymce.widgets import TinyMCE
 from colorfield.fields import ColorWidget
+from .models import Signature, DOCUMENT_TYPE_CHOICES
 
 
 class SignatureForm(ModelForm):
@@ -22,21 +23,67 @@ class SignatureForm(ModelForm):
                                     ),
                                     label_suffix="",
                                     required=False)
+    document_type = forms.ChoiceField(
+        choices=DOCUMENT_TYPE_CHOICES,
+        label=_("Tipo de documento de identificação"),
+        required=True,
+        widget=forms.Select(attrs={'class': 'form-control eaFullWidthContent', 'group_class': 'form-group'})
+    )
+    
+    numero_documento = forms.CharField(
+    label=_("Número do documento"),
+    required=True,
+    widget=forms.TextInput(attrs={
+        'class': 'form-control has-feedback eaFullWidthContent',
+        'placeholder': _('Número do documento'),
+        'group_class': 'form-group has-feedback'
+    })
+    )
+
+    document_image = forms.FileField(
+        label=_("Foto do documento"),
+        required=False,
+        help_text=_("Foto do BI, Cartão Eleitoral ou Passaporte"),
+        widget=forms.ClearableFileInput(attrs={'class': 'form-control', 'accept': 'image/*'})
+    )
+    
     class Meta:
         model = Signature
-        fields = ['first_name', 'last_name', 'phone', 'email', 'subscribed_to_mailinglist']
+        fields = [
+            'first_name',
+            'last_name',
+            'phone',
+            'email',
+            'subscribed_to_mailinglist',
+            'document_type',
+            'numero_documento',
+            'document_image',  # <-- ini penting agar file bisa disimpan
+        ]
         widgets = {
-            'first_name': forms.TextInput(attrs={'placeholder': _('First name *'), 'class': 'form-control has-feedback eaFullWidthContent',
-                                                 'group_class': 'form-group has-feedback'}),
-            'last_name': forms.TextInput(attrs={'placeholder': _('Last name *'), 'class': 'form-control has-feedback eaFullWidthContent',
-                                                'group_class': 'form-group has-feedback'}),
-            'phone': forms.TextInput(attrs={'placeholder': _('Phone number'), 'class': 'form-control has-feedback eaFullWidthContent',
-                                            'group_class': 'form-group has-feedback'}),
-            'email': forms.EmailInput(attrs={'placeholder': _('Email address *'), 'class': 'form-control has-feedback eaFullWidthContent',
-                                             'group_class': 'form-group has-feedback'}),
+            'first_name': forms.TextInput(attrs={
+                'placeholder': _('First name *'),
+                'class': 'form-control has-feedback eaFullWidthContent',
+                'group_class': 'form-group has-feedback'
+            }),
+            'last_name': forms.TextInput(attrs={
+                'placeholder': _('Last name *'),
+                'class': 'form-control has-feedback eaFullWidthContent',
+                'group_class': 'form-group has-feedback'
+            }),
+            'phone': forms.TextInput(attrs={
+                'placeholder': _('Phone number'),
+                'class': 'form-control has-feedback eaFullWidthContent',
+                'group_class': 'form-group has-feedback'
+            }),
+            'email': forms.EmailInput(attrs={
+                'placeholder': _('Email address *'),
+                'class': 'form-control has-feedback eaFullWidthContent',
+                'group_class': 'form-group has-feedback'
+            }),
         }
-
-        labels = { f : '' for f in  ['first_name', 'last_name', 'phone', 'email'] }
+        labels = {
+            f: '' for f in ['first_name', 'last_name', 'phone', 'email']
+        }
 
     def __init__(self, petition=None, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -47,12 +94,35 @@ class SignatureForm(ModelForm):
             self.fields['subscribed_to_mailinglist'].label = self.instance.petition.newsletter_text
 
 class PetitionCreationStep1(forms.Form):
-    ### Ask for title ###
-    title = forms.CharField(max_length=200)
+    ### Field yang sudah ada ###
+    title = forms.CharField(
+        max_length=200,
+        label=_("Título da petição")
+    )
+
+    ### 🔹 Tambahan Baru ###
+    descricao = forms.CharField(
+        label=_("Descrição da petição"),
+        widget=TinyMCE(attrs={'rows': 10}),
+        required=True
+    )
+
+    supporting_document = forms.FileField(
+        required=False,
+        label=_("Anexar documento de apoio (PDF)"),
+        help_text=_("Somente ficheiro em PDF"),
+        widget=forms.ClearableFileInput(attrs={'accept': '.pdf'})
+    )
+
+    supporting_document_description = forms.CharField(
+        required=False,
+        label=_("Descrição do documento anexo"),
+        widget=forms.Textarea(attrs={'rows': 2}),
+        help_text=_("Descreva brevemente o conteúdo do documento PDF")
+    )
 
     def clean_title(self):
         title = self.cleaned_data.get('title')
-        #slugtext = slugify(html.unescape(mark_safe(strip_tags(title).strip())))
         filters = {'title': title}
         if self.owned_by_org:
             org = Organization.objects.get(slugname=self.orgslugname)
@@ -61,9 +131,11 @@ class PetitionCreationStep1(forms.Form):
             user = PytitionUser.objects.get(user__username=self.username)
             filters.update({'user': user})
         results = Petition.objects.filter(**filters)
-        if results.count() > 0:
-            self.add_error('title', ValidationError(_("There is already a petition with this title"), code="invalid"))
-
+        if results.exists():
+            self.add_error('title', ValidationError(
+                _("Já existe uma petição com este título."),
+                code="invalid"
+            ))
         return title
 
     def __init__(self, *args, **kwargs):
@@ -74,24 +146,52 @@ class PetitionCreationStep1(forms.Form):
             self.owned_by_org = False
             self.username = kwargs.pop("user_name")
         else:
-            raise ValueError(_("You should either provide an org name or a user name"))
+            raise ValueError(_("Deve fornecer o nome de uma organização ou de um utilizador."))
         super(PetitionCreationStep1, self).__init__(*args, **kwargs)
 
 
 class PetitionCreationStep2(forms.Form):
     ### Ask for content ###
-    message = forms.CharField(widget=TinyMCE)
+    # message = forms.CharField(widget=TinyMCE)
+    supporting_image = forms.ImageField(
+        required=False,
+        label=_("Imagem de apoio"),
+        help_text=_("Formato: JPG, PNG, etc.")
+    )
 
+    signature_document = forms.FileField(
+        required=False,
+        label=_("Documento de assinatura"),
+        help_text=_("Ficheiro PDF, DOC, DOCX, XLS, XLSX"),
+        widget=forms.ClearableFileInput(attrs={'accept': '.pdf,.doc,.docx,.xls,.xlsx'})
+    )
+
+    signature_document_description = forms.CharField(
+        required=False,
+        label=_("Descrição do documento de assinatura"),
+        widget=forms.Textarea(attrs={'rows': 2}),
+        help_text=_("Descreva brevemente o conteúdo ou propósito do documento.")
+    )
+    
 
 class PetitionCreationStep3(forms.Form):
-    ### Ask for publication ###
+    # Field untuk admin
     publish = forms.BooleanField(required=False, label=_("Publish the petition now?"))
+
+    # Field umum
     configure = forms.BooleanField(required=False, label=_("Save & Configure"))
-    ### Hidden fields ###
     use_template = forms.BooleanField(widget=forms.HiddenInput, required=False, label=_("Use template"))
     template_id = forms.IntegerField(widget=forms.HiddenInput, required=False, label=_("Template id"))
 
+    def __init__(self, *args, **kwargs):
+        user = kwargs.pop('user', None)
+        super(PetitionCreationStep3, self).__init__(*args, **kwargs)
+        if user and not user.is_staff:
+            # Hapus field publish untuk user biasa
+            self.fields.pop('publish', None)
 
+
+    
 class ContentFormGeneric(forms.Form):
     ### Content of a Petition ###
     text = forms.CharField(widget=TinyMCE, required=False)
@@ -102,12 +202,45 @@ class ContentFormGeneric(forms.Form):
     sign_form_footer = forms.CharField(required=False)
 
 
-class ContentFormPetition(ContentFormGeneric):
-    title = forms.CharField(max_length=200)
-    publication_date = forms.DateField(required=False)
-    show_publication_date = SwitchField(required=False, label=_("Show publication date"))
-    paper_signatures = forms.IntegerField()
-    field_order = ('title', 'publication_date', 'show_publication_date','paper_signatures')
+class ContentFormPetition(forms.ModelForm):
+    descricao = forms.CharField(
+        label=_("Descrição da petição"),
+        widget=TinyMCE(attrs={'rows': 10}),
+        required=True
+    )
+    
+    show_publication_date = forms.BooleanField(required=False, label=_("Show publication date"))
+    
+    class Meta:
+        model = Petition
+        fields = [
+            'title',
+            'publication_date',
+            'show_publication_date',
+            'paper_signatures',
+            'descricao',
+            'supporting_document',
+            'supporting_document_description',
+            'supporting_image',
+            'signature_document',
+            'signature_document_description',
+            # Tambah field lain dari ContentFormGeneric jika mau pakai, contoh:
+            'text',
+            'target',
+            'side_text',
+            'footer_text',
+            'footer_links',
+            'sign_form_footer',
+        ]
+        widgets = {
+            'publication_date': forms.DateInput(attrs={'type': 'date'}),
+            'supporting_document_description': forms.Textarea(attrs={'rows': 2}),
+            'signature_document_description': forms.Textarea(attrs={'rows': 2}),
+            'text': TinyMCE(),
+            'side_text': TinyMCE(),
+            'footer_text': TinyMCE(),
+            'footer_links': TinyMCE(),
+        }
 
 
 class ContentFormTemplate(ContentFormGeneric):
@@ -187,11 +320,52 @@ class StyleForm(forms.Form):
 
 
 class PytitionUserCreationForm(UserCreationForm):
-    answer = forms.IntegerField(required=True)
+    #answer = forms.IntegerField(required=True)
     email_confirm = forms.EmailField(widget=forms.HiddenInput, required=False)
+
+    # insere nacionalidade
+    nacionalidade = forms.ChoiceField(
+        choices=[("Timorense", "Timorense"), ("Estrangeiro", "Estrangeiro")],
+        required=True,
+        label="Nacionalidade"
+    )
+    documentos_comprovativos = forms.ChoiceField(
+        choices=[("BI", "BI"), ("Passaporte", "Passaporte")],
+        required=True,
+        label="Documento Comprovativo"
+    )
+
+    numero_documento = forms.CharField(
+    max_length=50,
+    required=True,
+    label="Número do Documento"
+    )
+
+    data_validade = forms.DateField(
+    required=True,
+    label="Data de Validade",
+    widget=forms.DateInput(attrs={'type': 'date'})
+    )
+    
+    nu_contacto = forms.CharField(
+        max_length=20,
+        required=False,
+        label="Número de Contacto"
+    )
+
+    morada = forms.CharField(
+        required=False,
+        label="Morada",
+        widget=forms.Textarea(attrs={"rows": 2})
+    )
+    upload_documento = forms.ImageField(
+    required=True,
+    label="Carregar imagem do BI ou Passaporte"
+    )
+
     class Meta:
         model = get_user_model()
-        fields = ("username", "first_name", "last_name", "email", "answer", "email_confirm")
+        fields = ("username", "first_name", "last_name", "email", "email_confirm", "nu_contacto", "morada", "nacionalidade", "documentos_comprovativos", "numero_documento","upload_documento", "data_validade")
         field_classes = {'username': UsernameField}
 
     def __init__(self, request=None, *args, **kwargs):
@@ -203,6 +377,13 @@ class PytitionUserCreationForm(UserCreationForm):
     def clean(self):
         session = self.request.session
         cleaned_data = super(UserCreationForm, self).clean()
+        numero_documento = cleaned_data.get("numero_documento")
+        upload_documento = self.files.get("upload_documento")
+         
+         # Validasi upload dokumen wajib jika isi nomor dokumen
+        if numero_documento and not upload_documento:
+            self.add_error("upload_documento", "Por favor, carregue a imagem do documento de identificação.")
+
         if "answer" in cleaned_data and int(cleaned_data["answer"]) != session['answer']:
             self.add_error("answer", ValidationError(_("Wrong answer"), code="invalid"))
         if "email_confirm" in cleaned_data and cleaned_data["email_confirm"] != "":
@@ -218,20 +399,62 @@ class PytitionUserCreationForm(UserCreationForm):
             self.data = newdata
         self.cleaned_data = cleaned_data
         return cleaned_data
+    def save(self, commit=True):
+        user = super().save(commit=commit)
+        if commit:
+            user.save()           
+            if hasattr(user, 'pytitionuser'):
+                user.pytitionuser.nacionalidade = self.cleaned_data['nacionalidade']
+                user.pytitionuser.documentos_comprovativos = self.cleaned_data['documentos_comprovativos'] 
+                user.pytitionuser.numero_documento = self.cleaned_data['numero_documento']
+                user.pytitionuser.data_validade = self.cleaned_data['data_validade']
+                user.pytitionuser.nu_contacto = self.cleaned_data['nu_contacto']
+                user.pytitionuser.morada = self.cleaned_data['morada']
+                user.pytitionuser.upload_documento = self.cleaned_data['upload_documento']
 
+                user.pytitionuser.save()
+        return user
+    
     def send_success_email(self):
         send_welcome_mail(self.cleaned_data)
 
-class UpdateInfoForm(UserCreationForm):
+class UpdateInfoForm(forms.ModelForm):
+    nacionalidade = forms.ChoiceField(
+        choices=[("Timorense", "Timorense"), ("Estrangeiro", "Estrangeiro")],
+        required=True,
+        label="Nacionalidade"
+    )
+    documentos_comprovativos = forms.ChoiceField(
+        choices=[("BI", "BI"), ("Passaporte", "Passaporte")],
+        required=True,
+        label="Documento Comprovativo"
+    )
+    numero_documento = forms.CharField(max_length=50, required=True, label="Número do Documento")
+    data_validade = forms.DateField(required=True, label="Data de Validade", widget=forms.DateInput(attrs={'type': 'date'}))
+    nu_contacto = forms.CharField(max_length=20, required=False, label="Número de Contacto")
+    morada = forms.CharField(required=False, label="Morada", widget=forms.Textarea(attrs={"rows": 2}))
+    upload_documento = forms.ImageField(required=False, label="Carregar novo documento (BI/Passaporte)")
+
     class Meta:
         model = get_user_model()
-        fields = ("first_name", "last_name", "email")
+        fields = ("first_name", "last_name", "email",
+                  "nacionalidade", "documentos_comprovativos", "numero_documento",
+                  "data_validade", "nu_contacto", "morada", "upload_documento")
 
     def __init__(self, user, *args, **kwargs):
-        super(UpdateInfoForm, self).__init__(*args, **kwargs)
+        super().__init__(*args, **kwargs)
         self.user = user
-        del self.fields['password1']
-        del self.fields['password2']
+        self.fields['first_name'].initial = user.first_name
+        self.fields['last_name'].initial = user.last_name
+        self.fields['email'].initial = user.email
+        if hasattr(user, 'pytitionuser'):
+            pytuser = user.pytitionuser
+            self.fields['nacionalidade'].initial = pytuser.nacionalidade
+            self.fields['documentos_comprovativos'].initial = pytuser.documentos_comprovativos
+            self.fields['numero_documento'].initial = pytuser.numero_documento
+            self.fields['data_validade'].initial = pytuser.data_validade
+            self.fields['nu_contacto'].initial = pytuser.nu_contacto
+            self.fields['morada'].initial = pytuser.morada
 
     def save(self, commit=True):
         self.user.email = self.cleaned_data['email']
@@ -239,6 +462,17 @@ class UpdateInfoForm(UserCreationForm):
         self.user.last_name = self.cleaned_data['last_name']
         if commit:
             self.user.save()
+            if hasattr(self.user, 'pytitionuser'):
+                pytuser = self.user.pytitionuser
+                pytuser.nacionalidade = self.cleaned_data['nacionalidade']
+                pytuser.documentos_comprovativos = self.cleaned_data['documentos_comprovativos']
+                pytuser.numero_documento = self.cleaned_data['numero_documento']
+                pytuser.data_validade = self.cleaned_data['data_validade']
+                pytuser.nu_contacto = self.cleaned_data['nu_contacto']
+                pytuser.morada = self.cleaned_data['morada']
+                if self.cleaned_data.get('upload_documento'):
+                    pytuser.upload_documento = self.cleaned_data['upload_documento']
+                pytuser.save()
         return self.user
 
 

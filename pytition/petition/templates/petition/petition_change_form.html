@@ -39,12 +39,14 @@
 {% endif %}{% endif %}
 {% endblock %}
     {% if change %}
-    <form action="{% url 'get_csv_confirmed_signature' original.id %}">
-        <input type="submit" value="{% trans "Generate confirmed signatures CSV file" %}">
-    </form>
-    <form action="{% url 'get_csv_signature' original.id %}">
-        <input type="submit" value="{% trans "Generate ALL-signatures CSV file" %}">
-    </form>
+<div class="submit-row" style="margin-bottom: 20px;">
+  <a class="button" href="{% url 'get_csv_confirmed_signature' original.id %}">
+    {% trans "Download Confirmed Signatures (CSV)" %}
+  </a>
+  <a class="button" href="{% url 'get_csv_signature' original.id %}">
+    {% trans "Download All Signatures (CSV)" %}
+  </a>
+</div>
     <h2><a href="{{ original.url }}">{% trans "Preview the petition" %}</a></h2>
     {% with "admin:"|addstr:app_label|addstr:"_signature_changelist" as urlname %}
     <h2><a href="{% url urlname %}?petition__id__exact={{ original.id }}">{% trans "Show the signatures" %}</a></h2>

@@ -29,6 +29,51 @@ class PytitionUser(models.Model):
     default_template = models.ForeignKey('PetitionTemplate', blank=True, null=True, related_name='+', verbose_name=gettext_lazy("Default petition template"), to_field='id', on_delete=models.SET_NULL)
     moderated = models.BooleanField(default=False)
 
+    nacionalidade = models.CharField(
+        max_length=20,
+        choices=[("Timorense", "Timorense"), ("Estrangeiro", "Estrangeiro")],
+        default="Timorense",
+        verbose_name="Nacionalidade"
+    )
+
+    DOCUMENTO_CHOICES = [
+    ("BI", "Bilhete de Identidade (BI)"),
+    ("Passaporte", "Passaporte")
+]
+    documentos_comprovativos = models.CharField(
+        max_length=20,
+        choices=DOCUMENTO_CHOICES,
+        default="BI",
+        verbose_name="Documento Comprovativo"
+    )
+    numero_documento = models.CharField(
+    max_length=50,
+    verbose_name="Número do Documento",
+    null=True,
+    blank=True
+    )
+
+    data_validade = models.DateField(
+    verbose_name="Data de Validade",
+    null=True,
+    blank=True
+    )
+    
+    nu_contacto = models.CharField(
+        max_length=20,
+        verbose_name="Número de Contacto",
+        null=True,
+        blank=True
+    )
+    morada = models.TextField(
+        verbose_name="Morada",
+        null=True,
+        blank=True
+    )
+    upload_documento = models.ImageField(upload_to="documentos/", null=True, blank=True)
+
+    
+
     def drop(self):
         with transaction.atomic():
             orgs = list(self.organization_set.all())
@@ -172,12 +217,41 @@ class Petition(models.Model):
         (POST, "POST"),
         (GET,  "GET")
     )
+    
+    
+    moderated = models.BooleanField(default=False)
 
+# ✅ controla petisaun
+    is_approved = models.BooleanField(default=False, verbose_name="Petição aprovada")
+    is_rejected = models.BooleanField(default=False, verbose_name="Petição rejeitada")
+    is_viewed_by_admin = models.BooleanField(default=False)
+    rejection_reason = models.TextField(blank=True, null=True, verbose_name="Razão da rejeição")
+    approval_reason = models.TextField(blank=True, null=True, verbose_name="Razão da aprovação")
+    moderation_date = models.DateTimeField(blank=True, null=True, verbose_name="Data da moderação")
+    
+    def get_absolute_url(self):
+            from django.urls import reverse
+            return reverse("detail", kwargs={"petition_id": self.pk})
+        
     # Description
     title = models.TextField(verbose_name=gettext_lazy("Title"))
     text = tinymce_models.HTMLField(blank=True)
     side_text = tinymce_models.HTMLField(blank=True)
     target = models.IntegerField(default=500)
+    # 🔹 Tambahan dari PetitionCreationStep1 dan Step2
+    descricao = tinymce_models.HTMLField(blank=True, null=True)
+    supporting_document = models.FileField(
+        upload_to="petitions/support_docs/", blank=True, null=True
+    )
+    supporting_document_description = models.TextField(blank=True, null=True)
+    supporting_image = models.ImageField(
+        upload_to="petitions/images/", blank=True, null=True
+    )
+    signature_document = models.FileField(
+        upload_to="petitions/sign_docs/", blank=True, null=True
+    )
+    
+    signature_document_description = models.TextField(blank=True, null=True)
     # Owner
     user = models.ForeignKey(PytitionUser, on_delete=models.CASCADE, null=True, blank=True)
     org = models.ForeignKey(Organization, on_delete=models.CASCADE, null=True, blank=True)
@@ -449,6 +523,11 @@ class Petition(models.Model):
                 or self.has_twitter_share_button or self.has_mastodon_share_button or self.has_whatsapp_share_button)
 
 # --------------------------------- Signature ---------------------------------
+DOCUMENT_TYPE_CHOICES = [
+    ('bi', 'BI'),
+    ('cartao_eleitoral', 'Cartão Eleitoral'),
+    ('passaporte', 'Passaporte'),
+]
 class Signature(models.Model):
     first_name = models.CharField(max_length=50, verbose_name=gettext_lazy("First name"))
     last_name = models.CharField(max_length=50, verbose_name=gettext_lazy("Last name"))
@@ -460,6 +539,27 @@ class Signature(models.Model):
     subscribed_to_mailinglist = models.BooleanField(default=False, verbose_name=gettext_lazy("Subscribed to mailing list"))
     date = models.DateTimeField(blank=True, auto_now_add=True, verbose_name=gettext_lazy("Date"))
     ipaddress = models.TextField(blank=True, null=True)
+    
+    document_type = models.CharField(
+        max_length=20,
+        choices=DOCUMENT_TYPE_CHOICES,
+        null=True,
+        blank=True,
+        verbose_name=gettext_lazy("Tipo de documento de identificação")
+    )
+    
+    numero_documento = models.CharField(
+    max_length=100,
+    null=True,
+    blank=True,
+    verbose_name="Número do documento"
+    )
+    document_image = models.ImageField(
+        upload_to='signature_documents/',
+        null=True,
+        blank=True,
+        verbose_name=gettext_lazy("Imagem do documento")
+    )
 
     def clean(self):
         if self.petition.already_signed(self.email):

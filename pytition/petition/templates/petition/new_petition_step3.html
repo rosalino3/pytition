@@ -9,17 +9,19 @@
 
 {% block wizard_content %}
 <div id="step-3" class="px-3 pt-3">
-  <form method="POST">{% csrf_token %}
+  <form method="POST" enctype="multipart/form-data">{% csrf_token %}
   {{ form.use_template }}
   {{ form.template_id }}
   {{ wizard.management_form }}
   <input type="hidden" name="redirect" id="redirectField" value="0">
     <div class="col-xl-4 col-lg-6 col-sm-12 col-12 mx-auto text-center sb-preview">
       <div class="card h-100 align-content-center">
-        <img class="card-img-top img-fluid img-thumbnail" src="{% static "img/petition_icon.svg" %}">
-        <div class="card-body d-flex flex-column">
-          <h4 class="card-title">{{ title }}</h4>
-          <p class="card-text">{{ message|striptags|truncatechars:225 }}</p>
+        <!-- <img class="card-img-top img-fluid img-thumbnail" src="{% static "img/petition_icon.svg" %}"> -->
+        {% if supporting_image_url %}
+  <img class="card-img-top img-fluid img-thumbnail" src="{{ supporting_image_url }}" alt="Imagem da Petição">
+{% else %}
+  <img class="card-img-top img-fluid img-thumbnail" src="{% static 'img/petition_icon.svg' %}" alt="Imagem padrão">
+{% endif %}
         </div>
         <div class="card-footer mt-auto">
           <div class="btn-toolbar">
@@ -33,22 +35,36 @@
             </div>
           </div>
           <div class="form-group mt-3">
+            {% if request.user.is_staff %}
             {% with form.publish as field %}
               <div class="custom-control custom-switch">
                   {{ field|add_class:"custom-control-input" }}
                   <label class="custom-control-label" for="{{ field.id_for_label }}">{{ field.label }}</label>
               </div>
             {% endwith %}
+          {% else %}
+            <div class="alert alert-info mt-2">
+              {% trans "Apenas o administrador pode publicar uma petição. Esta petição será salva como rascunho." %}
+            </div>
+          {% endif %}
           </div>
         </div>
       </div>
     </div>
-    <div class="d-flex justify-content-start">
-      {% if wizard.steps.prev %}
-          <button name="wizard_goto_step" id="go_first" class="btn btn-primary" type="submit" value="{{ wizard.steps.first }}">{% trans "First step" %}</button>
-          <button name="wizard_goto_step" id="go_prev" class="btn btn-primary ml-3" type="submit" value="{{ wizard.steps.prev }}">{% trans "Previous step" %}</button>
-      {% endif %}
+    <div class="row mt-4 mb-3 justify-content-center">
+  {% if wizard.steps.prev %}
+    <div class="col-auto">
+      <button name="wizard_goto_step" id="go_first" class="btn btn-primary" type="submit" value="{{ wizard.steps.first }}">
+        {% trans "First step" %}
+      </button>
     </div>
+    <div class="col-auto">
+      <button name="wizard_goto_step" id="go_prev" class="btn btn-primary" type="submit" value="{{ wizard.steps.prev }}">
+        {% trans "Previous step" %}
+      </button>
+    </div>
+  {% endif %}
+</div>
   </form>
 </div>
 {% endblock %}

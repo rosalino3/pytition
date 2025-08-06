@@ -3,9 +3,12 @@
 
 [metadata]
 groups = ["default", "test"]
-strategy = ["cross_platform", "inherit_metadata"]
-lock_version = "4.4.1"
-content_hash = "sha256:dbbf27e2abe3fd7495722c460ccb68301e206b477016846f5174738550d5e9ae"
+strategy = ["inherit_metadata"]
+lock_version = "4.5.0"
+content_hash = "sha256:9343453a38c9c89a57ffca9e8caf4a7e6c5052bc77abe08312252a9eee862262"
+
+[[metadata.targets]]
+requires_python = ">=3.8"
 
 [[package]]
 name = "alabaster"

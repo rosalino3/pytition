@@ -11,7 +11,7 @@
 
 {% block main_content %}
 <div class="container">
-    <form action="" method="POST" novalidate="novalidate">{% csrf_token %}
+    <form action="" method="POST" enctype="multipart/form-data" novalidate="novalidate">{% csrf_token %}
         {% include "petition/bs4_form.html" with form=form %}
         <button class="btn btn-primary" type="submit">{% trans "Register" %}</button>
     </form>

@@ -39,3 +39,20 @@ nav.navbar {
 .petition-publish-switch input:checked ~ label {
     color: var(--green);
 }
+
+/* kode foun logo nian */
+.logo-container {
+   
+    text-align: center; /* pastikan logo di tengah */
+}
+
+.logo-container img {
+    height: 100px;        /* ukuran tetap, sesuaikan sesuai keinginan */
+    width: auto;          /* biar proporsional secara horizontal */
+    transition: transform 0.3s ease;
+    cursor: pointer;
+}
+
+.logo-container img:hover {
+    transform: scale(1.05);
+}

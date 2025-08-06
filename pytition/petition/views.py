@@ -9,6 +9,7 @@ from django.shortcuts import render, redirect
 from django.http import Http404, HttpResponse, HttpResponseForbidden, JsonResponse
 from django.conf import settings
 from django.core.exceptions import ValidationError
+from django.core.mail import send_mail
 from django.utils.translation import gettext as _
 from django.contrib import messages
 from django.contrib.messages import get_messages
@@ -23,6 +24,8 @@ from django.urls import reverse
 from django.utils.decorators import method_decorator
 from django.utils.timezone import now
 from django.core.files.storage import FileSystemStorage
+from django.core.files.storage import default_storage
+from django.core.files.base import ContentFile
 from django.core.paginator import Paginator
 from django.views.generic.edit import CreateView
 
@@ -259,7 +262,8 @@ def create_signature(request, petition_id):
     check_petition_is_accessible(request, petition)
 
     if request.method == "POST":
-        form = SignatureForm(petition=petition, data=request.POST)
+        # ✅ Tambahkan request.FILES di sini
+        form = SignatureForm(petition=petition, data=request.POST, files=request.FILES)
         ctx = {
             'petition': petition,
             'form': form,
@@ -270,8 +274,8 @@ def create_signature(request, petition_id):
             return render(request, 'petition/petition_detail.html', ctx)
 
         ipaddr = make_password(
-                get_client_ip(request),
-                salt=petition.salt.encode('utf-8'))
+            get_client_ip(request),
+            salt=petition.salt.encode('utf-8'))
         since = now() - timedelta(seconds=settings.SIGNATURE_THROTTLE_TIMING)
         signatures = Signature.objects.filter(
             petition=petition,
@@ -281,16 +285,14 @@ def create_signature(request, petition_id):
             messages.error(request, _("Too many signatures from your IP address, please try again later."))
             return render(request, 'petition/petition_detail.html', ctx)
         else:
-            signature = form.save()
+            signature = form.save(commit=False)
+            signature.petition = petition
             signature.ipaddress = ipaddr
             signature.save()
             send_confirmation_email(request, signature)
             messages.success(request,
-                format_html(_("Thank you for signing this petition, an email has just been sent to you at your address \'{}\'" \
-                " in order to confirm your signature.<br>" \
-                "You will need to click on the confirmation link in the email.<br>" \
-                "If you cannot find the email in your Inbox, please have a look in your Spam box.")\
-                , signature.email))
+                format_html(_("Thank you for signing this petition, an email has just been sent to you at your address '{}' to confirm your signature.<br>If you cannot find the email, please check your Spam folder."),
+                            signature.email))
 
         if petition.has_newsletter and signature.subscribed_to_mailinglist:
             subscribe_to_newsletter(petition, signature.email)
@@ -592,39 +594,13 @@ def new_template(request, orgslugname=None):
 # Edit a petition template
 @login_required
 def edit_template(request, template_id):
-    id = template_id
-    if id == '':
-        return HttpResponseForbidden(_("You need to provide the template id to modify"))
-
-    try:
-        template = PetitionTemplate.objects.get(pk=id)
-    except PetitionTemplate.DoesNotExist:
-        raise Http404(_("This template does not exist"))
-
+    template = Template.objects.get(id=template_id)
     pytitionuser = get_session_user(request)
-    context = {'user': pytitionuser}
 
-    if template.owner_type == "org":
-        owner = template.org
-    else:
-        owner = template.user
-
-    if template.owner_type == "org":
-        try:
-            permissions = Permission.objects.get(organization=owner, user=pytitionuser)
-        except:
-            return HttpResponse(
-                _("Internal error, cannot find your permissions attached to this organization (\'{orgname}\')"
-                  .format(orgname=owner.name)), status=500)
-        context['user_permissions'] = permissions
-        if owner not in pytitionuser.organization_set.all() or not permissions.can_modify_templates:
-            return HttpResponseForbidden(_("You are not allowed to edit this organization's templates"))
-        context['org'] = owner
-        base_template = "petition/org_base.html"
-    else:
-        if owner != pytitionuser:
-            return HttpResponseForbidden(_("You are not allowed to edit this user's templates"))
-        base_template = "petition/user_base.html"
+    # Contoh kontrol siapa yang boleh edit (sesuaikan dengan kebutuhanmu)
+    if not template.is_allowed_to_edit(pytitionuser):
+        messages.error(request, _("You are not allowed to edit this template"))
+        return redirect("user_dashboard")
 
     submitted_ctx = {
         'content_form_submitted': False,
@@ -635,81 +611,68 @@ def edit_template(request, template_id):
     }
 
     if request.method == "POST":
+
+        # ======= FORM CONTENT (dengan upload file) =======
         if 'content_form_submitted' in request.POST:
-            content_form = ContentFormTemplate(request.POST)
             submitted_ctx['content_form_submitted'] = True
+            content_form = ContentFormTemplate(request.POST, request.FILES, instance=template)
             if content_form.is_valid():
-                template.target = content_form.cleaned_data['target']
-                template.name = content_form.cleaned_data['name']
-                template.text = content_form.cleaned_data['text']
-                template.side_text = content_form.cleaned_data['side_text']
-                template.footer_text = content_form.cleaned_data['footer_text']
-                template.footer_links = content_form.cleaned_data['footer_links']
-                template.sign_form_footer = content_form.cleaned_data['sign_form_footer']
-                template.save()
+                content_form.save()
+                template.refresh_from_db()  # Refresh supaya file terbaru muncul
+                messages.success(request, _("Template content updated successfully."))
+            else:
+                messages.error(request, _("Error updating template content."))
         else:
-            content_form = ContentFormTemplate({f: getattr(template, f) for f in ContentFormTemplate.base_fields})
+            content_form = ContentFormTemplate(instance=template)
 
-
+        # ======= FORM EMAIL =======
         if 'email_form_submitted' in request.POST:
-            email_form = EmailForm(request.POST)
             submitted_ctx['email_form_submitted'] = True
+            email_form = EmailForm(request.POST)
             if email_form.is_valid():
                 template.confirmation_email_reply = email_form.cleaned_data['confirmation_email_reply']
                 template.save()
         else:
             email_form = EmailForm({f: getattr(template, f) for f in EmailForm.base_fields})
 
+        # ======= FORM SOCIAL NETWORK =======
         if 'social_network_form_submitted' in request.POST:
-            social_network_form = SocialNetworkForm(request.POST, request.FILES)
             submitted_ctx['social_network_form_submitted'] = True
+            social_network_form = SocialNetworkForm(request.POST, request.FILES)
             if social_network_form.is_valid():
                 storage = FileSystemStorage()
-                file = social_network_form.cleaned_data['twitter_image']
+                file = social_network_form.cleaned_data.get('twitter_image')
                 if file:
                     path = os.path.join(pytitionuser.username, file.name)
                     name = storage.save(path, file)
                     template.twitter_image = storage.url(name)
-                if social_network_form.cleaned_data['remove_twitter_image']:
+                if social_network_form.cleaned_data.get('remove_twitter_image'):
                     template.twitter_image = ""
-                template.twitter_description = social_network_form.cleaned_data['twitter_description']
-                template.org_twitter_handle = social_network_form.cleaned_data['org_twitter_handle']
-                template.has_email_share_button = social_network_form.cleaned_data['has_email_share_button']
-                template.has_facebook_share_button = social_network_form.cleaned_data['has_facebook_share_button']
-                template.has_tumblr_share_button = social_network_form.cleaned_data['has_tumblr_share_button']
-                template.has_linkedin_share_button = social_network_form.cleaned_data['has_linkedin_share_button']
-                template.has_twitter_share_button = social_network_form.cleaned_data['has_twitter_share_button']
-                template.has_mastodon_share_button = social_network_form.cleaned_data['has_mastodon_share_button']
-                template.has_whatsapp_share_button = social_network_form.cleaned_data['has_whatsapp_share_button']
+                # Update fields
+                for field in [
+                    'twitter_description', 'org_twitter_handle', 'has_email_share_button',
+                    'has_facebook_share_button', 'has_tumblr_share_button',
+                    'has_linkedin_share_button', 'has_twitter_share_button',
+                    'has_mastodon_share_button', 'has_whatsapp_share_button']:
+                    setattr(template, field, social_network_form.cleaned_data.get(field))
                 template.save()
         else:
             remove_fields = ["twitter_image", "remove_twitter_image"]
-            fields = dict((k, v) for k,v in SocialNetworkForm.base_fields.items() if k not in remove_fields)
+            fields = dict((k, v) for k, v in SocialNetworkForm.base_fields.items() if k not in remove_fields)
             social_network_form = SocialNetworkForm({f: getattr(template, f) for f in fields})
 
+        # ======= FORM NEWSLETTER =======
         if 'newsletter_form_submitted' in request.POST:
-            newsletter_form = NewsletterForm(request.POST)
             submitted_ctx['newsletter_form_submitted'] = True
+            newsletter_form = NewsletterForm(request.POST)
             if newsletter_form.is_valid():
-                template.has_newsletter = newsletter_form.cleaned_data['has_newsletter']
-                template.newsletter_text = newsletter_form.cleaned_data['newsletter_text']
-                template.newsletter_subscribe_http_data = newsletter_form.cleaned_data['newsletter_subscribe_http_data']
-                template.newsletter_subscribe_http_mailfield = newsletter_form.cleaned_data['newsletter_subscribe_http_mailfield']
-                template.newsletter_subscribe_http_url = newsletter_form.cleaned_data['newsletter_subscribe_http_url']
-                template.newsletter_subscribe_mail_subject = newsletter_form.cleaned_data['newsletter_subscribe_mail_subject']
-                template.newsletter_subscribe_mail_from = newsletter_form.cleaned_data['newsletter_subscribe_mail_from']
-                template.newsletter_subscribe_mail_to = newsletter_form.cleaned_data['newsletter_subscribe_mail_to']
-                template.newsletter_subscribe_method = newsletter_form.cleaned_data['newsletter_subscribe_method']
-                template.newsletter_subscribe_mail_smtp_host = newsletter_form.cleaned_data['newsletter_subscribe_mail_smtp_host']
-                template.newsletter_subscribe_mail_smtp_port = newsletter_form.cleaned_data['newsletter_subscribe_mail_smtp_port']
-                template.newsletter_subscribe_mail_smtp_user = newsletter_form.cleaned_data['newsletter_subscribe_mail_smtp_user']
-                template.newsletter_subscribe_mail_smtp_password = newsletter_form.cleaned_data['newsletter_subscribe_mail_smtp_password']
-                template.newsletter_subscribe_mail_smtp_tls = newsletter_form.cleaned_data['newsletter_subscribe_mail_smtp_tls']
-                template.newsletter_subscribe_mail_smtp_starttls = newsletter_form.cleaned_data['newsletter_subscribe_mail_smtp_starttls']
+                for field in newsletter_form.cleaned_data:
+                    setattr(template, field, newsletter_form.cleaned_data[field])
                 template.save()
         else:
             newsletter_form = NewsletterForm({f: getattr(template, f) for f in NewsletterForm.base_fields})
 
+        # ======= FORM STYLE =======
         if 'style_form_submitted' in request.POST:
             submitted_ctx['style_form_submitted'] = True
             style_form = StyleForm(request.POST)
@@ -721,29 +684,33 @@ def edit_template(request, template_id):
                 template.save()
         else:
             style_form = StyleForm({f: getattr(template, f) for f in StyleForm.base_fields})
+
     else:
+        # METHOD GET - tampilkan data dari database
         remove_fields = ["twitter_image", "remove_twitter_image"]
         fields = dict((k, v) for k, v in SocialNetworkForm.base_fields.items() if k not in remove_fields)
         social_network_form = SocialNetworkForm({f: getattr(template, f) for f in fields})
-        content_form = ContentFormTemplate({f: getattr(template, f) for f in ContentFormTemplate.base_fields})
+        content_form = ContentFormTemplate(instance=template)
         email_form = EmailForm({f: getattr(template, f) for f in EmailForm.base_fields})
         newsletter_form = NewsletterForm({f: getattr(template, f) for f in NewsletterForm.base_fields})
         style_form = StyleForm({f: getattr(template, f) for f in StyleForm.base_fields})
 
-    ctx = {'content_form': content_form,
-           'email_form': email_form,
-           'social_network_form': social_network_form,
-           'newsletter_form': newsletter_form,
-           'style_form': style_form,
-           'petition': template,
-           'is_template': True}
+    ctx = {
+        'content_form': content_form,
+        'email_form': email_form,
+        'social_network_form': social_network_form,
+        'newsletter_form': newsletter_form,
+        'style_form': style_form,
+        'petition': template,  # jika di template kamu pake 'petition' untuk template ini, boleh tetap dipakai
+        'is_template': True,
+        **submitted_ctx
+    }
 
+    # Jangan lupa tambahkan konteks tambahan jika perlu, contoh:
+    # ctx['base_template'] = base_template
+    # ctx.update(other_context)
 
-    context['base_template'] = base_template
-    context.update(ctx)
-    context.update(submitted_ctx)
-    return render(request, "petition/edit_template.html", context)
-
+    return render(request, "petition/edit_template.html", ctx)
 
 # /templates/<int:template_id>/delete
 # Delete a template
@@ -987,6 +954,8 @@ WizardForms = [("step1", PetitionCreationStep1),
 # PATH : subroutes of /wizard
 @method_decorator(login_required, name='dispatch')
 class PetitionCreationWizard(SessionWizardView):
+    
+    file_storage = FileSystemStorage(location=os.path.join(settings.MEDIA_ROOT, 'petition_uploads'))
     def dispatch(self, request, *args, **kwargs):
         if settings.DISABLE_USER_PETITION and "orgslugname" not in self.kwargs:
             messages.error(request, _("Users are not allowed to create their own petitions."))
@@ -1047,11 +1016,16 @@ class PetitionCreationWizard(SessionWizardView):
 
     def done(self, form_list, **kwargs):
         org_petition = "orgslugname" in self.kwargs
-        title = self.get_cleaned_data_for_step("step1")["title"]
-        message = self.get_cleaned_data_for_step("step2")["message"]
-        publish = self.get_cleaned_data_for_step("step3")["publish"]
-        template_id = self.get_cleaned_data_for_step("step3")["template_id"]
-        use_template = self.get_cleaned_data_for_step("step3")["use_template"]
+        step1_data = self.get_cleaned_data_for_step("step1")
+        step2_data = self.get_cleaned_data_for_step("step2")
+        step3_data = self.get_cleaned_data_for_step("step3")
+
+        title = step1_data["title"]
+        descricao = step1_data["descricao"]
+        publish = step3_data.get("publish", False)
+        template_id = step3_data["template_id"]
+        use_template = step3_data["use_template"]
+
         pytitionuser = get_session_user(self.request)
         _redirect = self.request.POST.get('redirect', '')
 
@@ -1062,7 +1036,6 @@ class PetitionCreationWizard(SessionWizardView):
             except Organization.DoesNotExist:
                 messages.error(self.request, _("Cannot find this organization"))
                 return redirect("user_dashboard")
-                #raise Http404(_("Organization does not exist"))
 
             try:
                 permissions = Permission.objects.get(organization=org, user=pytitionuser)
@@ -1070,8 +1043,32 @@ class PetitionCreationWizard(SessionWizardView):
                 return redirect("org_dashboard", orgslugname)
 
             if pytitionuser in org.members.all() and permissions.can_create_petitions:
-                #FIXME I think new here is better than create
-                petition = Petition.objects.create(title=title, text=message, org=org)
+                petition = Petition.objects.create(title=title, text=descricao, org=org)
+
+                # Simpan dokumen dan gambar dari step1 dan step2
+                petition.supporting_document = step1_data.get("supporting_document")
+                petition.supporting_document_description = step1_data.get("supporting_document_description", "")
+                petition.supporting_image = step2_data.get("supporting_image")
+                petition.signature_document = step2_data.get("signature_document")
+                petition.signature_document_description = step2_data.get("signature_document_description", "")
+                petition.save()
+
+                # Kirim email
+                user_email = self.request.user.email
+                if user_email:
+                    send_mail(
+                        subject=_("Petição submetida com sucesso"),
+                        message=_(
+                            f"Olá {self.request.user.first_name},\n\n"
+                            f"A sua petição intitulada \"{title}\" foi submetida com sucesso à organização {org.name}.\n"
+                            f"Ela está aguardando moderação."
+                        ),
+                        from_email=settings.DEFAULT_FROM_EMAIL,
+                        recipient_list=[user_email],
+                        fail_silently=True,
+                    )
+
+                # Gunakan template jika diminta
                 if use_template:
                     template = PetitionTemplate.objects.get(pk=template_id)
                     if template in org.petitiontemplate_set.all():
@@ -1080,17 +1077,40 @@ class PetitionCreationWizard(SessionWizardView):
                     else:
                         messages.error(self.request, _("This template does not belong to your organization"))
                         return redirect("org_dashboard", orgslugname)
-                if publish:
+
+                if publish and self.request.user.is_superuser:
                     petition.publish()
-                if _redirect and _redirect == '1':
-                    return redirect("edit_petition", petition.id)
-                else:
-                    return redirect("org_dashboard", orgslugname)
+
+                return redirect("edit_petition", petition.id) if _redirect == '1' else redirect("org_dashboard", orgslugname)
+
             else:
                 messages.error(self.request, _("You don't have the permission to create a new petition in this Organization"))
                 return redirect("org_dashboard", orgslugname)
+
         else:
-            petition = Petition.objects.create(title=title, text=message, user=pytitionuser)
+            petition = Petition.objects.create(title=title, text=descricao, user=pytitionuser)
+
+            petition.supporting_document = step1_data.get("supporting_document")
+            petition.supporting_document_description = step1_data.get("supporting_document_description", "")
+            petition.supporting_image = step2_data.get("supporting_image")
+            petition.signature_document = step2_data.get("signature_document")
+            petition.signature_document_description = step2_data.get("signature_document_description", "")
+            petition.save()
+
+            user_email = self.request.user.email
+            if user_email:
+                send_mail(
+                    subject=_("Petição submetida com sucesso"),
+                    message=_(
+                        f"Olá {self.request.user.first_name},\n\n"
+                        f"A sua petição intitulada \"{title}\" foi submetida com sucesso.\n"
+                        f"Ela está aguardando moderação."
+                    ),
+                    from_email=settings.DEFAULT_FROM_EMAIL,
+                    recipient_list=[user_email],
+                    fail_silently=True,
+                )
+
             if use_template:
                 template = PetitionTemplate.objects.get(pk=template_id)
                 if template in pytitionuser.petitiontemplate_set.all():
@@ -1099,46 +1119,64 @@ class PetitionCreationWizard(SessionWizardView):
                 else:
                     messages.error(self.request, _("This template does not belong to you"))
                     return redirect("user_dashboard")
-            if publish:
+
+            if publish and self.request.user.is_superuser:
                 petition.publish()
-            if _redirect and _redirect == '1':
-                return redirect("edit_petition", petition.id)
-            else:
-                return redirect("user_dashboard")
+
+            return redirect("edit_petition", petition.id) if _redirect == '1' else redirect("user_dashboard")
+
+
 
     def get_context_data(self, form, **kwargs):
-        org_petition = "orgslugname" in self.kwargs
-        context = super(PetitionCreationWizard, self).get_context_data(form=form, **kwargs)
-        if org_petition:
-            base_template = 'petition/org_base.html'
-            try:
-                org = Organization.objects.get(slugname=self.kwargs['orgslugname'])
-            except Organization.DoesNotExist:
-                raise Http404(_("Organization does not exist"))
-        else:
-            base_template = 'petition/user_base.html'
+            org_petition = "orgslugname" in self.kwargs
+            context = super(PetitionCreationWizard, self).get_context_data(form=form, **kwargs)
+            if org_petition:
+                base_template = 'petition/org_base.html'
+                try:
+                    org = Organization.objects.get(slugname=self.kwargs['orgslugname'])
+                except Organization.DoesNotExist:
+                    raise Http404(_("Organization does not exist"))
+            else:
+                base_template = 'petition/user_base.html'
 
-        pytitionuser = get_session_user(self.request)
-        context.update({'user': pytitionuser,
-                        'base_template': base_template})
+            pytitionuser = get_session_user(self.request)
+            context.update({'user': pytitionuser,
+                            'base_template': base_template})
 
-        if org_petition:
-            try:
-                permissions = Permission.objects.get(organization=org, user=pytitionuser)
-            except Permission.DoesNotExist:
-                return HttpResponse(
-                    _("Internal error, cannot find your permissions attached to this organization (\'{orgname}\')"
-                      .format(orgname=org.name)), status=500)
-            context.update({'org': org,
-                            'user_permissions': permissions})
-        else:
-            petitions = pytitionuser.petition_set.all()
-            context.update({'petitions': petitions})
+            if org_petition:
+                try:
+                    permissions = Permission.objects.get(organization=org, user=pytitionuser)
+                except Permission.DoesNotExist:
+                    return HttpResponse(
+                        _("Internal error, cannot find your permissions attached to this organization (\'{orgname}\')"
+                        .format(orgname=org.name)), status=500)
+                context.update({'org': org,
+                                'user_permissions': permissions})
+            else:
+                petitions = pytitionuser.petition_set.all()
+                context.update({'petitions': petitions})
+
+            if self.steps.current == "step3":
+                context.update(self.get_cleaned_data_for_step("step1"))
+                context.update(self.get_cleaned_data_for_step("step2"))
+            return context
+        
+    def render(self, form=None, **kwargs):
+        context = self.get_context_data(form=form, **kwargs)
 
         if self.steps.current == "step3":
-            context.update(self.get_cleaned_data_for_step("step1"))
-            context.update(self.get_cleaned_data_for_step("step2"))
-        return context
+            step2_data = self.get_cleaned_data_for_step("step2")
+            if step2_data and step2_data.get("supporting_image"):
+                image_file = step2_data["supporting_image"]
+                if not hasattr(image_file, 'url'):  # file belum disimpan
+                    # Simpan file ke disk sementara (media/temp/)
+                    temp_path = default_storage.save(f"temp/{image_file.name}", ContentFile(image_file.read()))
+                    image_file_url = default_storage.url(temp_path)
+                    context["supporting_image_url"] = image_file_url
+                else:
+                    context["supporting_image_url"] = image_file.url
+
+        return self.render_to_response(context)
 
 
 # /<int:petition_id>/delete
@@ -1227,6 +1265,7 @@ def edit_petition(request, petition_id):
         messages.error(request, _("You are not allowed to edit this petition"))
         return redirect("user_dashboard")
 
+    # Untuk mengontrol tab mana yang dikirim
     submitted_ctx = {
         'content_form_submitted': False,
         'email_form_submitted': False,
@@ -1236,24 +1275,20 @@ def edit_petition(request, petition_id):
     }
 
     if request.method == "POST":
+        # === FORM KONTEN PETISI ===
         if 'content_form_submitted' in request.POST:
             submitted_ctx['content_form_submitted'] = True
-            content_form = ContentFormPetition(request.POST)
+            content_form = ContentFormPetition(request.POST, request.FILES, instance=petition)
             if content_form.is_valid():
-                petition.publication_date = content_form.cleaned_data['publication_date']
-                petition.show_publication_date = content_form.cleaned_data['show_publication_date']
-                petition.title = content_form.cleaned_data['title']
-                petition.target = content_form.cleaned_data['target']
-                petition.paper_signatures = content_form.cleaned_data['paper_signatures']
-                petition.text = content_form.cleaned_data['text']
-                petition.side_text = content_form.cleaned_data['side_text']
-                petition.footer_text = content_form.cleaned_data['footer_text']
-                petition.footer_links = content_form.cleaned_data['footer_links']
-                petition.sign_form_footer = content_form.cleaned_data['sign_form_footer']
-                petition.save()
-        else:
-            content_form = ContentFormPetition({f: getattr(petition, f) for f in ContentFormPetition.base_fields})
+                content_form.save()
+                messages.success(request, _("Petição atualizada com sucesso."))
+            else:
+                messages.error(request, _("Erro ao atualizar a petição."))
 
+        else:
+            content_form = ContentFormPetition(instance=petition)
+
+        # === FORM EMAIL ===
         if 'email_form_submitted' in request.POST:
             submitted_ctx['email_form_submitted'] = True
             email_form = EmailForm(request.POST)
@@ -1263,16 +1298,17 @@ def edit_petition(request, petition_id):
         else:
             email_form = EmailForm({f: getattr(petition, f) for f in EmailForm.base_fields})
 
+        # === FORM REDES SOCIAIS ===
         if 'social_network_form_submitted' in request.POST:
             submitted_ctx['social_network_form_submitted'] = True
             social_network_form = SocialNetworkForm(request.POST, request.FILES)
             if social_network_form.is_valid():
-                storage = FileSystemStorage()
                 file = social_network_form.cleaned_data['twitter_image']
                 if file:
+                    fs = FileSystemStorage()
                     path = os.path.join(pytitionuser.username, file.name)
-                    name = storage.save(path, file)
-                    petition.twitter_image = storage.url(name)
+                    filename = fs.save(path, file)
+                    petition.twitter_image = fs.url(filename)
                 if social_network_form.cleaned_data['remove_twitter_image']:
                     petition.twitter_image = ""
                 petition.twitter_description = social_network_form.cleaned_data['twitter_description']
@@ -1286,42 +1322,31 @@ def edit_petition(request, petition_id):
                 petition.has_whatsapp_share_button = social_network_form.cleaned_data['has_whatsapp_share_button']
                 petition.save()
         else:
-            data = {'twitter_description': petition.twitter_description,
-                    'org_twitter_handle': petition.org_twitter_handle,
-                    'has_email_share_button': petition.has_email_share_button,
-                    'has_facebook_share_button': petition.has_facebook_share_button,
-                    'has_tumblr_share_button': petition.has_tumblr_share_button,
-                    'has_linkedin_share_button': petition.has_linkedin_share_button,
-                    'has_twitter_share_button': petition.has_twitter_share_button,
-                    'has_mastodon_share_button': petition.has_mastodon_share_button,
-                    'has_whatsapp_share_button': petition.has_whatsapp_share_button
-                    }
+            data = {
+                'twitter_description': petition.twitter_description,
+                'org_twitter_handle': petition.org_twitter_handle,
+                'has_email_share_button': petition.has_email_share_button,
+                'has_facebook_share_button': petition.has_facebook_share_button,
+                'has_tumblr_share_button': petition.has_tumblr_share_button,
+                'has_linkedin_share_button': petition.has_linkedin_share_button,
+                'has_twitter_share_button': petition.has_twitter_share_button,
+                'has_mastodon_share_button': petition.has_mastodon_share_button,
+                'has_whatsapp_share_button': petition.has_whatsapp_share_button
+            }
             social_network_form = SocialNetworkForm(data)
 
-
+        # === FORM NEWSLETTER ===
         if 'newsletter_form_submitted' in request.POST:
             submitted_ctx['newsletter_form_submitted'] = True
             newsletter_form = NewsletterForm(request.POST)
             if newsletter_form.is_valid():
-                petition.has_newsletter = newsletter_form.cleaned_data['has_newsletter']
-                petition.newsletter_text = newsletter_form.cleaned_data['newsletter_text']
-                petition.newsletter_subscribe_http_data = newsletter_form.cleaned_data['newsletter_subscribe_http_data']
-                petition.newsletter_subscribe_http_mailfield = newsletter_form.cleaned_data['newsletter_subscribe_http_mailfield']
-                petition.newsletter_subscribe_http_url = newsletter_form.cleaned_data['newsletter_subscribe_http_url']
-                petition.newsletter_subscribe_mail_subject = newsletter_form.cleaned_data['newsletter_subscribe_mail_subject']
-                petition.newsletter_subscribe_mail_from = newsletter_form.cleaned_data['newsletter_subscribe_mail_from']
-                petition.newsletter_subscribe_mail_to = newsletter_form.cleaned_data['newsletter_subscribe_mail_to']
-                petition.newsletter_subscribe_method = newsletter_form.cleaned_data['newsletter_subscribe_method']
-                petition.newsletter_subscribe_mail_smtp_host = newsletter_form.cleaned_data['newsletter_subscribe_mail_smtp_host']
-                petition.newsletter_subscribe_mail_smtp_port = newsletter_form.cleaned_data['newsletter_subscribe_mail_smtp_port']
-                petition.newsletter_subscribe_mail_smtp_user = newsletter_form.cleaned_data['newsletter_subscribe_mail_smtp_user']
-                petition.newsletter_subscribe_mail_smtp_password = newsletter_form.cleaned_data['newsletter_subscribe_mail_smtp_password']
-                petition.newsletter_subscribe_mail_smtp_tls = newsletter_form.cleaned_data['newsletter_subscribe_mail_smtp_tls']
-                petition.newsletter_subscribe_mail_smtp_starttls = newsletter_form.cleaned_data['newsletter_subscribe_mail_smtp_starttls']
+                for field in newsletter_form.cleaned_data:
+                    setattr(petition, field, newsletter_form.cleaned_data[field])
                 petition.save()
         else:
             newsletter_form = NewsletterForm({f: getattr(petition, f) for f in NewsletterForm.base_fields})
 
+        # === FORM STYLE ===
         if 'style_form_submitted' in request.POST:
             submitted_ctx['style_form_submitted'] = True
             style_form = StyleForm(request.POST)
@@ -1333,60 +1358,69 @@ def edit_petition(request, petition_id):
                 petition.save()
         else:
             style_form = StyleForm({f: getattr(petition, f) for f in StyleForm.base_fields})
+
     else:
-        data = {'twitter_description': petition.twitter_description,
-                'org_twitter_handle': petition.org_twitter_handle,
-                'has_email_share_button': petition.has_email_share_button,
-                'has_facebook_share_button': petition.has_facebook_share_button,
-                'has_tumblr_share_button': petition.has_tumblr_share_button,
-                'has_linkedin_share_button': petition.has_linkedin_share_button,
-                'has_twitter_share_button': petition.has_twitter_share_button,
-                'has_mastodon_share_button': petition.has_mastodon_share_button,
-                'has_whatsapp_share_button': petition.has_whatsapp_share_button
-                }
-        social_network_form = SocialNetworkForm(data)
-        content_form = ContentFormPetition({f: getattr(petition, f) for f in ContentFormPetition.base_fields})
+        # Method GET
+        content_form = ContentFormPetition(instance=petition)
         style_form = StyleForm({f: getattr(petition, f) for f in StyleForm.base_fields})
         email_form = EmailForm({f: getattr(petition, f) for f in EmailForm.base_fields})
         newsletter_form = NewsletterForm({f: getattr(petition, f) for f in NewsletterForm.base_fields})
+        social_data = {
+            'twitter_description': petition.twitter_description,
+            'org_twitter_handle': petition.org_twitter_handle,
+            'has_email_share_button': petition.has_email_share_button,
+            'has_facebook_share_button': petition.has_facebook_share_button,
+            'has_tumblr_share_button': petition.has_tumblr_share_button,
+            'has_linkedin_share_button': petition.has_linkedin_share_button,
+            'has_twitter_share_button': petition.has_twitter_share_button,
+            'has_mastodon_share_button': petition.has_mastodon_share_button,
+            'has_whatsapp_share_button': petition.has_whatsapp_share_button
+        }
+        social_network_form = SocialNetworkForm(social_data)
 
-    ctx = {'user': pytitionuser,
+    # === CONTEXT UMUM ===
+    ctx = {
+        'user': pytitionuser,
+        'petition': petition,
         'content_form': content_form,
         'style_form': style_form,
         'email_form': email_form,
-        'social_network_form': social_network_form,
         'newsletter_form': newsletter_form,
-        'petition': petition,
-        'is_template': False}
-    url_prefix = request.scheme + "://" + request.get_host()
+        'social_network_form': social_network_form,
+        'is_template': False,
+        **submitted_ctx
+    }
 
+    url_prefix = request.scheme + "://" + request.get_host()
     if petition.owner_type == "org":
         permissions = Permission.objects.get(organization=petition.org, user=pytitionuser)
         example_url = url_prefix + reverse("slug_show_petition",
-                            kwargs={'orgslugname': petition.org.slugname,
-                            'petitionname': _("save-the-kittens-from-bad-wolf")})
+                                           kwargs={'orgslugname': petition.org.slugname,
+                                                   'petitionname': _("save-the-kittens-from-bad-wolf")})
         slug_prefix = (url_prefix + reverse("slug_show_petition",
                                             kwargs={'orgslugname': petition.org.slugname,
                                                     'petitionname': 'toto'})).rsplit('/', 1)[0]
-        ctx.update({'org': petition.org,
-                    'user_permissions': permissions,
-                    'base_template': 'petition/org_base.html',
-                    'example_url': example_url,
-                    'slug_prefix': slug_prefix})
+        ctx.update({
+            'org': petition.org,
+            'user_permissions': permissions,
+            'base_template': 'petition/org_base.html',
+            'example_url': example_url,
+            'slug_prefix': slug_prefix
+        })
     else:
         example_url = url_prefix + reverse("slug_show_petition",
-                            kwargs={'username': pytitionuser.user.username,
-                                        'petitionname': _("save-the-kittens-from-bad-wolf")})
+                                           kwargs={'username': pytitionuser.user.username,
+                                                   'petitionname': _("save-the-kittens-from-bad-wolf")})
         slug_prefix = (url_prefix + reverse("slug_show_petition",
                                             kwargs={'username': pytitionuser.user.username,
                                                     'petitionname': 'toto'})).rsplit('/', 1)[0]
-        ctx.update({'base_template': 'petition/user_base.html',
-                    'example_url': example_url,
-                    'slug_prefix': slug_prefix})
-    ctx.update(submitted_ctx)
+        ctx.update({
+            'base_template': 'petition/user_base.html',
+            'example_url': example_url,
+            'slug_prefix': slug_prefix
+        })
 
     return render(request, "petition/edit_petition.html", ctx)
-
 
 # /<int:petition_id>/show_signatures
 # Show the signatures of a petition
@@ -1487,7 +1521,7 @@ def account_settings(request):
 
     if request.method == "POST":
         if 'update_info_form_submitted' in request.POST:
-            update_info_form = UpdateInfoForm(pytitionuser.user, request.POST)
+            update_info_form = UpdateInfoForm(pytitionuser.user, request.POST, request.FILES)
             submitted_ctx['update_info_form_submitted'] = True
             if update_info_form.is_valid():
                 update_info_form.save()
@@ -1787,24 +1821,22 @@ def search_users_and_orgs(request):
 
 class PytitionUserCreateView(CreateView):
 
+    # Nonaktifkan method save_numbers supaya tidak simpan apa-apa
     def save_numbers(self, request):
-        request.session['random_a'] = self.a
-        request.session['random_b'] = self.b
-        request.session['answer'] = self.answer
+        pass
 
+    # Nonaktifkan method get_new_numbers supaya tidak lakukan apa-apa
     def get_new_numbers(self):
-        r = random.Random(time())
-        self.a = r.choice(range(0, 100))
-        self.b = r.choice(range(0, 100))
-        self.answer = self.a + self.b
-        self.form_class.base_fields['answer'].label = _("How much is {a} + {b}?").format(a=self.a, b=self.b)
+        pass
 
     def __init__(self, *args, **kwargs):
         super(PytitionUserCreateView, self).__init__(*args, **kwargs)
-        self.get_new_numbers()
+        # Nonaktifkan pemanggilan get_new_numbers
+        # self.get_new_numbers()  # komentar atau hapus saja
 
     def get_context_data(self, **kwargs):
-        self.save_numbers(self.request)
+        # Nonaktifkan pemanggilan save_numbers
+        # self.save_numbers(self.request)  # komentar atau hapus saja
         return super(PytitionUserCreateView, self).get_context_data(**kwargs)
 
     def get_form_kwargs(self):

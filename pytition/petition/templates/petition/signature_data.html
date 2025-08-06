@@ -13,7 +13,7 @@
         </div>
     </div>
     <div class="row">
-        <form method="POST" id="signatureForm">
+        <form method="POST" enctype="multipart/form-data" id="signatureForm">
         {% csrf_token %}
         <div class="col">
             <p>
@@ -86,6 +86,9 @@
                     <th>{% trans "Last name" %}</th>
                     <th>{% trans "E-Mail" %}</th>
                     <th>{% trans "Phone" %}</th>
+                    <th>{% trans "Document Type" %}</th>
+                    <th>{% trans "Document Number" %}</th>
+                    <th>{% trans "Document Image" %}</th>
                     <th>{% trans "Confirmed?" %}</th>
                     <th>{% trans "Subscribed to newsletter?" %}</th>
                     <th>{% trans "Date" %}</th>
@@ -112,6 +115,15 @@
                     </td>
                     <td>
                         {{ signature.phone }}
+                    </td>
+                    <td>{{ signature.get_document_type_display }}</td>
+                    <td>{{ signature.numero_documento }}</td>
+                    <td>
+                        {% if signature.document_image %}
+                            <a href="{{ signature.document_image.url }}" target="_blank">📄 Ver</a>
+                        {% else %}
+                            -
+                        {% endif %}
                     </td>
                     <td>
                         {% if signature.confirmed %}

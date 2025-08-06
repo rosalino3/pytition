@@ -1,8 +1,8 @@
 from django import template
 from petition.helpers import sanitize_html
+import os  # ← Tambahkan ini
 
 register = template.Library()
-
 
 from widget_tweaks.templatetags.widget_tweaks import add_class
 
@@ -30,3 +30,13 @@ def bootstrap(field):
 @register.filter
 def html_sanitize(html):
     return sanitize_html(html)
+
+# ✅ Tambahkan filter basename di sini
+@register.filter
+def basename(value):
+    """
+    Return only the filename (e.g., 'document.pdf') from a FileField or path
+    """
+    if hasattr(value, 'name'):
+        return os.path.basename(value.name)
+    return os.path.basename(str(value))
